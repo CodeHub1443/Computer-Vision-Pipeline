@@ -1,0 +1,24 @@
+{
+  "cameras": [
+    {
+      "camera_id": 0,
+      "name": "Front Gate",
+      "rtsp_url": "rtsp://admin:admin123@175.29.168.110:6222/cam/realmonitor?channel=30&subtype=0",
+      "width": 1280,
+      "height": 720,
+      "fps": 20,
+      "protocols": "tcp",
+      "latency_ms": 0
+    },
+    {
+      "camera_id": 2,
+      "name": "Parking Lot",
+      "rtsp_url": "rtsp://admin:admin123@175.29.168.110:6222/cam/realmonitor?channel=13&subtype=0",
+      "width": 1920,
+      "height": 1080,
+      "fps": 15,
+      "protocols": "tcp",
+      "latency_ms": 0
+    }
+  ]
+}
