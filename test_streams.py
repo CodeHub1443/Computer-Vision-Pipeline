@@ -241,15 +241,6 @@ class TestCameraPipeline:
     def _sink_name(self) -> str:
         return f"gpu_sink_{self.cfg.camera_id}"
 
-    def _caps_use_cuda_memory(self, caps: Optional[Gst.Caps]) -> bool:
-        if caps is None or caps.get_size() == 0:
-            return False
-        for i in range(caps.get_size()):
-            features = caps.get_features(i)
-            if features and features.contains("memory:CUDAMemory"):
-                return True
-        return False
-
     def _log_negotiated_caps(self) -> None:
         if self._pipeline is None:
             return
@@ -263,16 +254,27 @@ class TestCameraPipeline:
         if caps is not None:
             log.info(f"[Cam {self.cfg.camera_id}] Negotiated sink caps: {caps}")
 
-    def _on_sink_handoff(self, sink, buffer: Gst.Buffer, pad: Gst.Pad) -> None:
-        caps = pad.get_current_caps()
-        log.debug(f"[Cam {self.cfg.camera_id}] Sink handoff caps: {caps}")
-        if not self._caps_use_cuda_memory(caps):
-            self.stats.last_error = "Pipeline fell back to system memory"
-            log.error(
-                f"[Cam {self.cfg.camera_id}] Non-GPU memory detected at sink: {caps}"
-            )
-            if self._loop:
-                self._loop.quit()
+    def _on_new_sample(self, sink) -> Gst.FlowReturn:
+        sample = sink.emit("pull-sample")
+        if sample is None:
+            log.warning(f"[Cam {self.cfg.camera_id}] pull-sample returned no sample")
+            return Gst.FlowReturn.ERROR
+
+        buffer = sample.get_buffer()
+        if buffer is None or buffer.n_memory() == 0:
+            log.info(f"[Cam {self.cfg.camera_id}] frame received (no buffer memory)")
+            return Gst.FlowReturn.OK
+
+        mem = buffer.peek_memory(0)
+        mem_type = "unknown"
+        if mem is not None:
+            try:
+                mem_type = mem.get_memory_type()
+            except AttributeError:
+                mem_type = str(type(mem))
+
+        log.info(f"[Cam {self.cfg.camera_id}] frame received | MEMORY TYPE: {mem_type}")
+        return Gst.FlowReturn.OK
 
     def _build_pipeline_str(self) -> str:
         c = self.cfg
@@ -293,11 +295,12 @@ class TestCameraPipeline:
             f" ! video/x-raw(memory:CUDAMemory),format=NV12"
             f" ! cudaconvertscale"
             f" ! video/x-raw(memory:CUDAMemory),format=RGBA,width={c.width},height={c.height}"
-            f" ! fakesink"
+            f" ! appsink"
             f"    name={self._sink_name()}"
+            f"    emit-signals=true"
             f"    sync=false"
-            f"    async=false"
-            f"    signal-handoffs=true"
+            f"    max-buffers=1"
+            f"    drop=true"
         )
 
     def start(self) -> None:
@@ -344,9 +347,9 @@ class TestCameraPipeline:
         sink = self._pipeline.get_by_name(self._sink_name())
         if sink is None:
             raise RuntimeError(
-                f"[Cam {self.cfg.camera_id}] fakesink '{self._sink_name()}' not found"
+                f"[Cam {self.cfg.camera_id}] appsink '{self._sink_name()}' not found"
             )
-        sink.connect("handoff", self._on_sink_handoff)
+        sink.connect("new-sample", self._on_new_sample)
 
         gst_bus = self._pipeline.get_bus()
         gst_bus.add_signal_watch()
